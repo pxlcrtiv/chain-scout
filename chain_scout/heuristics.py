@@ -119,7 +119,12 @@ def classify_approval(
     """
     reasons: list[str] = []
     spender_l = (approval.spender or "").lower()
-    kb = known_bad or config.known_bad_spenders()
+    # One owner for badness: the approval's own flag, a caller-supplied set and
+    # the environment list all feed one set, so no caller can forget the flag.
+    kb = set(known_bad) if known_bad is not None else set()
+    kb |= config.known_bad_spenders()
+    if approval.known_bad:
+        kb.add(spender_l)
     unlimited = approval.is_unlimited
     eoa = approval.spender_is_eoa is True
 

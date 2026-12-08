@@ -16,7 +16,7 @@ from chain_scout.heuristics import (
 )
 from chain_scout.models import Approval
 
-from .helpers import NOW, snapshot, token, transfer
+from .helpers import NOW, approval, snapshot, token, transfer
 
 # ---------------------------------------------------------------------------
 # concentration
@@ -128,6 +128,34 @@ def test_approval_known_bad_dangerous():
         known_bad={"0xbad0000000000000000000000000000000000bad"},
     )
     assert verdict == "dangerous"
+
+
+def test_approval_known_bad_flag_is_dangerous_without_injected_set():
+    # The flag on Approval is the source of truth; an explicit empty set must
+    # not make the heuristic forget it.
+    verdict, reasons = classify_approval(
+        Approval(token_address="0x" + "a" * 40, token_symbol="T",
+                 spender="0xBAD0000000000000000000000000000000000BAD",
+                 allowance="1000", is_unlimited=False, spender_is_eoa=False,
+                 known_bad=True),
+        known_bad=set(),
+    )
+    assert verdict == "dangerous"
+    assert any("known-bad" in reason for reason in reasons)
+
+
+def test_known_bad_flag_drives_score_and_warning_end_to_end():
+    from chain_scout.scoring import build_report
+
+    bad = approval("BAD", unlimited=False, eoa=False, known_bad=True)
+    wallet = snapshot(
+        tokens=[token("BAD", balance=1_000.0, price=100.0)],
+        approvals=[bad],
+    )
+    report = build_report(wallet, now=NOW)
+    signals = {s.key: s for s in report.signals}
+    assert signals["approvals"].severity == 1.0
+    assert any("known-bad" in warning for warning in report.warnings)
 
 
 def test_approval_unlimited_router_watch():
