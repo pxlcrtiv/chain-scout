@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from . import config
+
 
 def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -196,6 +198,37 @@ class PnlSummary:
 
 
 @dataclass
+class TokenRug:
+    """Per-token rug breakdown: composite score plus the reasons behind it.
+
+    The one representation of "how risky is this token" — computed once by
+    ``scoring.compute_token_rug`` and read by every renderer, so the flag rule
+    lives here instead of being re-derived at each call site.
+    """
+
+    symbol: str
+    score: float
+    known: bool
+    reasons: list[tuple[str, float]] = field(default_factory=list)
+
+    @property
+    def reason_texts(self) -> list[str]:
+        return [text for text, _ in self.reasons]
+
+    @property
+    def flagged(self) -> bool:
+        return self.known and self.score >= config.RUG_FLAG_SCORE
+
+    @property
+    def flagged_reasons(self) -> list[str]:
+        """Reasons that pushed this token to a flag (severity at the flag line)."""
+        return [text for text, sev in self.reasons if sev >= config.RUG_FLAG_SCORE]
+
+    def as_dict(self) -> dict:
+        return {"score": self.score, "known": self.known, "reasons": self.reason_texts}
+
+
+@dataclass
 class RiskReport:
     address: str
     chain: str
@@ -204,11 +237,18 @@ class RiskReport:
     score: int
     band: str
     signals: list[SignalResult] = field(default_factory=list)
-    token_rug: dict[str, dict] = field(default_factory=dict)  # symbol -> {score, reasons, known}
+    token_rug: dict[str, TokenRug] = field(default_factory=dict)  # symbol -> TokenRug
     warnings: list[str] = field(default_factory=list)
     research_notes: list[str] = field(default_factory=list)
     pnl: PnlSummary | None = None
     total_value_usd: float | None = None
+
+    def flagged_tokens(self) -> list[TokenRug]:
+        """Rug-flagged tokens, worst first — the single flag rule for renderers."""
+        return sorted(
+            (t for t in self.token_rug.values() if t.flagged),
+            key=lambda t: -t.score,
+        )
 
     def as_dict(self) -> dict:
         return {
@@ -219,7 +259,7 @@ class RiskReport:
             "score": self.score,
             "band": self.band,
             "signals": [s.__dict__ for s in self.signals],
-            "token_rug": self.token_rug,
+            "token_rug": {k: v.as_dict() for k, v in self.token_rug.items()},
             "warnings": self.warnings,
             "research_notes": self.research_notes,
             "pnl": self.pnl.as_dict() if self.pnl else None,

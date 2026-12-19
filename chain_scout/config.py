@@ -89,6 +89,11 @@ MAX_UINT = 2**256 - 1  # ERC20 "infinite" allowance
 
 # Rug sub-signals (per token, weighted mean of known components)
 RUG_WEIGHTS = {"concentration": 0.45, "liquidity": 0.35, "dead": 0.20}
+# A rug score (per token, or value-weighted across the wallet) at or above
+# this is surfaced as a rug flag — README "Rug flags". Owned here so the
+# markdown report, the warnings list and the Streamlit tab can never drift
+# apart — see models.TokenRug.flagged and scoring.build_report.
+RUG_FLAG_SCORE = 0.40
 
 CONCENTRATION_BANDS = [
     (0.90, 1.00, "top-10 holders own >=90% of supply"),

@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from . import config, heuristics
-from .models import RiskReport, SignalResult, WalletSnapshot
+from .models import RiskReport, SignalResult, TokenRug, WalletSnapshot
 
 
 def band_for(score: int) -> str:
@@ -32,8 +32,30 @@ def band_for(score: int) -> str:
     return "Low"
 
 
-def compute_signals(snapshot: WalletSnapshot, now: datetime | None = None) -> list[SignalResult]:
-    """Compute every wallet-level signal for the transparent formula."""
+def compute_token_rug(snapshot: WalletSnapshot, now: datetime | None = None) -> dict[str, TokenRug]:
+    """Per-token rug breakdown (symbol -> ``TokenRug``).
+
+    The one place token rug scores are computed: ``compute_signals`` and the
+    report both read this breakdown instead of scoring tokens themselves.
+    """
+    out: dict[str, TokenRug] = {}
+    for tok in snapshot.tokens:
+        score, known, reasons = heuristics.token_rug_score(tok, now)
+        out[tok.symbol] = TokenRug(symbol=tok.symbol, score=score, known=known, reasons=reasons)
+    return out
+
+
+def compute_signals(
+    snapshot: WalletSnapshot,
+    now: datetime | None = None,
+    token_rug: dict[str, TokenRug] | None = None,
+) -> list[SignalResult]:
+    """Compute every wallet-level signal for the transparent formula.
+
+    ``token_rug`` is the precomputed per-token breakdown from
+    ``compute_token_rug``; pass it and every token is scored once per report
+    instead of once per call. Left out, it is computed here.
+    """
     signals: list[SignalResult] = []
 
     # --- approvals: share of value under dangerous/watch approvals ---------
@@ -53,29 +75,19 @@ def compute_signals(snapshot: WalletSnapshot, now: datetime | None = None) -> li
     )
 
     # --- rug: value-weighted mean of per-token rug scores ------------------
+    rug = token_rug if token_rug is not None else compute_token_rug(snapshot, now)
     rug_total = 0.0
     rug_weight = 0.0
-    token_rug: dict[str, dict] = {}
-    rug_warnings: list[str] = []
     for tok in snapshot.tokens:
-        score, known, reasons = heuristics.token_rug_score(tok, now)
-        token_rug[tok.symbol] = {
-            "score": score,
-            "known": known,
-            "reasons": [r for r, _ in reasons],
-        }
-        if known and tok.value_usd is not None:
-            rug_total += score * tok.value_usd
-            rug_weight += tok.value_usd
-            flagged = [(r, s) for r, s in reasons if s >= 0.4]
-            if flagged:
-                rug_warnings.append(
-                    f"{tok.symbol} (${tok.value_usd:,.0f}): " + "; ".join(r for r, _ in flagged)
-                )
+        info = rug.get(tok.symbol)
+        if info is None or not info.known or tok.value_usd is None:
+            continue
+        rug_total += info.score * tok.value_usd
+        rug_weight += tok.value_usd
     if rug_weight > 0:
         rug_sev = round(rug_total / rug_weight, 4)
         rug_known = True
-        detail = f"value-weighted across {len([t for t in token_rug.values() if t['known']])} scored tokens"
+        detail = f"value-weighted across {sum(1 for i in rug.values() if i.known)} scored tokens"
     else:
         rug_sev, rug_known = 0.0, False
         detail = "no token rug scores computable from available data"
@@ -140,24 +152,22 @@ def composite_score(signals: list[SignalResult]) -> tuple[int, str]:
 
 def build_report(snapshot: WalletSnapshot, now: datetime | None = None) -> RiskReport:
     """Full pipeline: signals -> score -> warnings -> PnL. Deterministic."""
-    signals = compute_signals(snapshot, now)
-    score, band = composite_score(signals)
     token_rug = compute_token_rug(snapshot, now)
+    signals = compute_signals(snapshot, now, token_rug=token_rug)
+    score, band = composite_score(signals)
 
     warnings: list[str] = []
     for s in signals:
         if s.key == "approvals" and s.known and s.severity > 0:
             warnings.append(f"Approval risk: {s.detail}")
-        if s.key == "rug" and s.known and s.severity >= 0.4:
+        if s.key == "rug" and s.known and s.severity >= config.RUG_FLAG_SCORE:
             warnings.append(f"Rug exposure: {s.detail}")
 
     # Rug-flagged tokens (per-token reasons)
     for tok in snapshot.tokens:
         info = token_rug.get(tok.symbol)
-        if info and info["known"]:
-            for reason, sev in info["reason_pairs"]:
-                if sev >= 0.4:
-                    warnings.append(f"{tok.symbol}: {reason}")
+        if info and info.known:
+            warnings.extend(f"{tok.symbol}: {reason}" for reason in info.flagged_reasons)
 
     research_notes = list(snapshot.notes)
     if snapshot.data_source == "fixture":
@@ -180,23 +190,9 @@ def build_report(snapshot: WalletSnapshot, now: datetime | None = None) -> RiskR
         score=score,
         band=band,
         signals=signals,
-        token_rug={k: {kk: vv for kk, vv in v.items() if kk != "reason_pairs"} for k, v in token_rug.items()},
+        token_rug=token_rug,
         warnings=warnings,
         research_notes=research_notes,
         pnl=pnl,
         total_value_usd=snapshot.total_value_usd(),
     )
-
-
-def compute_token_rug(snapshot: WalletSnapshot, now: datetime | None = None) -> dict:
-    """Per-token rug breakdown (symbol -> {score, known, reasons, reason_pairs})."""
-    out: dict[str, dict] = {}
-    for tok in snapshot.tokens:
-        score, known, reasons = heuristics.token_rug_score(tok, now)
-        out[tok.symbol] = {
-            "score": score,
-            "known": known,
-            "reasons": [r for r, _ in reasons],
-            "reason_pairs": reasons,
-        }
-    return out
