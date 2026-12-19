@@ -57,16 +57,14 @@ class RuleReporter:
                 lines.append(f"- {w}")
             lines.append("")
 
-        if report.token_rug:
-            flagged = {sym: info for sym, info in report.token_rug.items() if info["known"] and info["score"] >= 0.4}
-            if flagged:
-                lines.append("## 🚩 Token rug flags (score >= 0.40)")
-                lines.append("")
-                for sym in sorted(flagged, key=lambda s: -flagged[s]["score"]):
-                    info = flagged[sym]
-                    lines.append(f"- **{sym}** (rug score {info['score']:.2f}): "
-                                 + "; ".join(info["reasons"]))
-                lines.append("")
+        flagged = report.flagged_tokens()
+        if flagged:
+            lines.append(f"## 🚩 Token rug flags (score >= {config.RUG_FLAG_SCORE:.2f})")
+            lines.append("")
+            for info in flagged:
+                lines.append(f"- **{info.symbol}** (rug score {info.score:.2f}): "
+                             + "; ".join(info.reason_texts))
+            lines.append("")
 
         if snapshot.approvals:
             lines.append("## 🔓 Approvals")
@@ -149,7 +147,7 @@ class LLMReporter:
             "band": report.band,
             "signals": [s.__dict__ for s in report.signals],
             "warnings": report.warnings,
-            "token_rug": report.token_rug,
+            "token_rug": report.as_dict()["token_rug"],
             "pnl": report.pnl.as_dict() if report.pnl else None,
             "total_value_usd": report.total_value_usd,
             "holdings": [t.as_dict() for t in snapshot.tokens if t.value_usd is not None][:25],

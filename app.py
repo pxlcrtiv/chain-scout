@@ -123,22 +123,25 @@ def render_report(snapshot, report) -> None:
 
     with tabs[1]:
         if snapshot.tokens:
-            st.dataframe(
-                [
+            rows = []
+            for t in sorted(
+                snapshot.tokens,
+                key=lambda t: t.value_usd or 0.0,
+                reverse=True,
+            ):
+                rug = report.token_rug.get(t.symbol)
+                rows.append(
                     {
                         "symbol": t.symbol + (" (demo)" if t.is_demo else ""),
                         "balance": f"{t.balance_decimal:,.4f}",
                         "price": f"${t.price_usd:,.6f}" if t.price_usd is not None else "n/a",
                         "value": f"${t.value_usd:,.2f}" if t.value_usd is not None else "n/a",
                         "holders": t.holders_count if t.holders_count is not None else "n/a",
-                        "rug score": report.token_rug.get(t.symbol, {}).get("score", "n/a"),
+                        "rug score": rug.score if rug else "n/a",
                     }
-                    for t in sorted(
-                        snapshot.tokens,
-                        key=lambda t: t.value_usd or 0.0,
-                        reverse=True,
-                    )
-                ],
+                )
+            st.dataframe(
+                rows,
                 use_container_width=True,
                 hide_index=True,
             )
@@ -167,17 +170,12 @@ def render_report(snapshot, report) -> None:
             st.info("No approval data — full-history approval scans need ETHERSCAN_API_KEY.")
 
     with tabs[3]:
-        flagged = {
-            sym: info
-            for sym, info in report.token_rug.items()
-            if info["known"] and info["score"] >= 0.4
-        }
+        flagged = report.flagged_tokens()
         if flagged:
-            for sym in sorted(flagged, key=lambda s: -flagged[s]["score"]):
-                info = flagged[sym]
-                st.warning(f"**{sym}** — rug score {info['score']:.2f} | " + "; ".join(info["reasons"]))
+            for info in flagged:
+                st.warning(f"**{info.symbol}** — rug score {info.score:.2f} | " + "; ".join(info.reason_texts))
         else:
-            st.success("No tokens with rug score ≥ 0.40.")
+            st.success(f"No tokens with rug score ≥ {config.RUG_FLAG_SCORE:.2f}.")
 
     with tabs[4]:
         if snapshot.transfers:
