@@ -577,12 +577,8 @@ Allowances should go to contracts, never to plain EOAs. A wallet that approved a
 
 Dust and 'free' airdrops arrive from brand-new contracts precisely so you'll click: check the token page -> 'Approve to swap' -> sign a max-uint approval -> the airdrop contract or its 'migrate' frontend drains your real tokens. Treat any airdrop of a token you never bought as hostile until proven otherwise.
 
-<<<<<<< Updated upstream
 > `chain-scout: the Inbound tab labels unknown-sender transfers`
 
-=======
-> `chain-scout: the In
->>>>>>> Stashed changes
 
 ## 2026-11-14 — Tip of the day: Meme tokens with tiny holder counts are rug bait
 
